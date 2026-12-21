@@ -1,7 +1,10 @@
 node_modules/
 dist/
 coverage/
+data/
 *.db
 *.db-*
-.env
+*.sqlite*
+*.log
+.env*
 .DS_Store
