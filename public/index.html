@@ -8,7 +8,8 @@
     body { font-family: system-ui, -apple-system, sans-serif; max-width: 640px; margin: 3rem auto; padding: 0 1rem; color: #111827; line-height: 1.5; }
     h1 { margin-bottom: 0.5rem; }
     form { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1.25rem 0; }
-    #slug-input { flex-basis: 100%; }
+    #slug-input, #expires-at-input, label[for="expires-at-input"] { flex-basis: 100%; }
+    .badge { display: inline-block; margin-left: 0.4rem; padding: 0.1rem 0.45rem; border-radius: 999px; background: #991b1b; color: #fff; font-size: 0.75rem; }
     input { flex: 1; padding: 0.6rem 0.75rem; font-size: 1rem; border: 1px solid #d1d5db; border-radius: 6px; }
     button { padding: 0.6rem 1rem; font-size: 1rem; border: 0; border-radius: 6px; background: #111827; color: #fff; cursor: pointer; }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
@@ -28,6 +29,8 @@
     <form id="shorten-form" novalidate>
       <input id="url-input" name="url" type="url" placeholder="https://example.com/long/url" required />
       <input id="slug-input" name="slug" type="text" placeholder="Custom slug (optional)" aria-label="Custom slug (optional)" autocomplete="off" />
+      <label class="muted" for="expires-at-input">Expiry UTC (optional)</label>
+      <input id="expires-at-input" name="expiresAt" type="datetime-local" aria-label="Expiry UTC (optional)" />
       <button id="submit-btn" type="submit">Shorten</button>
     </form>
     <div id="shorten-error" class="error hidden" role="alert"></div>
@@ -40,7 +43,7 @@
   <section id="stats-view" class="hidden">
     <div id="stats-error" class="error hidden" role="alert"></div>
     <div id="stats-card" class="card hidden">
-      <div><strong>Short Link:</strong> <a id="stats-short-link" href="#"></a></div>
+      <div><strong>Short Link:</strong> <a id="stats-short-link" href="#"></a> <span id="stats-expired-badge" class="badge hidden">Expired</span></div>
       <div class="muted"><strong>Original URL:</strong> <span id="stats-original-url"></span></div>
       <p><strong>Total Clicks:</strong> <span id="stats-total">0</span></p>
       <table>
@@ -68,6 +71,7 @@
       const form = document.getElementById("shorten-form");
       const input = document.getElementById("url-input");
       const slugInput = document.getElementById("slug-input");
+      const expiresInput = document.getElementById("expires-at-input");
       const submitBtn = document.getElementById("submit-btn");
       const errBox = document.getElementById("shorten-error");
       const resultBox = document.getElementById("shorten-result");
@@ -84,7 +88,11 @@
           const res = await fetch("/api/links", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: input.value, slug: slugInput.value }),
+            body: JSON.stringify({
+              url: input.value,
+              slug: slugInput.value,
+              expiresAt: toUtcExpiresAt(expiresInput.value),
+            }),
           });
           const data = await res.json();
           if (!res.ok) {
@@ -105,6 +113,21 @@
         }
       });
 
+      // datetime-local has no zone; the form treats the entered clock time as UTC.
+      function toUtcExpiresAt(raw) {
+        const value = String(raw || "").trim();
+        if (!value) {
+          return "";
+        }
+        const withSeconds = value.length === 16 ? value + ":00" : value;
+        const instant = withSeconds.endsWith("Z") ? withSeconds : withSeconds + "Z";
+        const parsed = new Date(instant);
+        if (Number.isNaN(parsed.getTime())) {
+          return value;
+        }
+        return parsed.toISOString();
+      }
+
       async function loadStats(slug) {
         const statsErr = document.getElementById("stats-error");
         const statsCard = document.getElementById("stats-card");
@@ -118,6 +141,13 @@
           }
           document.getElementById("stats-short-link").href = data.shortUrl;
           document.getElementById("stats-short-link").textContent = data.shortUrl;
+          const expiredBadge = document.getElementById("stats-expired-badge");
+          // The badge is driven by the JSON expired flag, not by local clock math.
+          if (data.expired) {
+            expiredBadge.classList.remove("hidden");
+          } else {
+            expiredBadge.classList.add("hidden");
+          }
           document.getElementById("stats-original-url").textContent = data.originalUrl;
           document.getElementById("stats-total").textContent = String(data.totalClicks);
           const tbody = document.getElementById("stats-days");

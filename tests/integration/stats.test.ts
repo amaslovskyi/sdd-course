@@ -37,6 +37,8 @@ describe("GET /api/links/:slug/stats", () => {
       shortUrl: "http://localhost:3000/aB3xY9",
       statsUrl: "http://localhost:3000/stats/aB3xY9",
       createdAt: "2026-12-21T00:00:00.000Z",
+      expiresAt: null,
+      expired: false,
       totalClicks: 0,
       last7Days: [
         { date: "2026-12-15", clicks: 0 },

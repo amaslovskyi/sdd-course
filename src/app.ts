@@ -1,4 +1,4 @@
-import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply } from "fastify";
 import type { AppConfig } from "./config.ts";
 import type { LinkDatabase } from "./db.ts";
 import { AppError } from "./errors.ts";
@@ -13,6 +13,20 @@ export interface AppDependencies {
 }
 
 const MAX_BODY_BYTES = 16384; // 16 KB request body limit per contracts/http-api.md
+
+/** HEAD error responses stay empty so clients do not wait for a JSON body. */
+function sendError(
+  method: string,
+  reply: FastifyReply,
+  statusCode: number,
+  code: string,
+  message: string,
+): unknown {
+  if (method === "HEAD") {
+    return reply.status(statusCode).send();
+  }
+  return reply.status(statusCode).send({ code, message });
+}
 
 /**
  * Builds the Fastify application with strict JSON `{ code, message }` error
@@ -29,27 +43,24 @@ export function createApp(deps: AppDependencies): FastifyInstance {
   registerApiRoutes(app, service);
   registerWebRoutes(app, service);
 
-  app.setNotFoundHandler((_request, reply) => {
-    reply.status(404).send({
-      code: "NOT_FOUND",
-      message: "Resource not found.",
-    });
+  app.setNotFoundHandler((request, reply) => {
+    return sendError(request.method, reply, 404, "NOT_FOUND", "Resource not found.");
   });
 
-  app.setErrorHandler((err: FastifyError | Error, _request, reply) => {
+  app.setErrorHandler((err: FastifyError | Error, request, reply) => {
     if (err instanceof AppError) {
-      return reply.status(err.statusCode).send({
-        code: err.code,
-        message: err.message,
-      });
+      return sendError(request.method, reply, err.statusCode, err.code, err.message);
     }
 
     const fastifyErr = err as FastifyError;
     if (fastifyErr.code === "FST_ERR_CTP_BODY_TOO_LARGE" || fastifyErr.statusCode === 413) {
-      return reply.status(413).send({
-        code: "PAYLOAD_TOO_LARGE",
-        message: "Request body exceeds the 16 KB limit.",
-      });
+      return sendError(
+        request.method,
+        reply,
+        413,
+        "PAYLOAD_TOO_LARGE",
+        "Request body exceeds the 16 KB limit.",
+      );
     }
 
     if (
@@ -60,17 +71,17 @@ export function createApp(deps: AppDependencies): FastifyInstance {
       fastifyErr.statusCode === 400 ||
       fastifyErr.statusCode === 415
     ) {
-      return reply.status(400).send({
-        code: "INVALID_JSON",
-        message: "Request body must be valid JSON.",
-      });
+      return sendError(
+        request.method,
+        reply,
+        400,
+        "INVALID_JSON",
+        "Request body must be valid JSON.",
+      );
     }
 
     // Never expose internal error messages, stack traces, or file paths.
-    return reply.status(500).send({
-      code: "INTERNAL_ERROR",
-      message: "Internal server error.",
-    });
+    return sendError(request.method, reply, 500, "INTERNAL_ERROR", "Internal server error.");
   });
 
   return app;

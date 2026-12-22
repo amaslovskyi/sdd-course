@@ -56,13 +56,13 @@ describe("upgrading a 001 database", () => {
     clicks: raw.prepare("SELECT slug, day, count FROM daily_clicks ORDER BY slug, day").all(),
   });
 
-  it("keeps every link and click count and marks the schema as version 2", () => {
+  it("keeps every link and click count and marks the schema as version 3", () => {
     const before = inspect(dump);
 
     new LinkDatabase(path).close();
 
     const after = inspect(dump);
-    expect(after.version).toBe(2);
+    expect(after.version).toBe(3);
     expect(after.links).toEqual(before.links);
     expect(after.clicks).toEqual(before.clicks);
     expect(inspect((raw) => raw.prepare("SELECT SUM(is_custom) AS n FROM links").get()?.n)).toBe(0);

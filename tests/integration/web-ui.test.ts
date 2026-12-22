@@ -66,4 +66,15 @@ describe("Static Web UI routes", () => {
     expect(res.body).toContain("slug: slugInput.value");
     expect(res.body).toContain("[a-zA-Z0-9][a-zA-Z0-9-]{1,28}[a-zA-Z0-9]");
   });
+
+  it("offers an optional UTC expiry field and expired badge markup", async () => {
+    const res = await app.inject({ method: "GET", url: "/" });
+
+    // Break: a form that cannot send expiresAt, or a stats page with no expired badge.
+    expect(res.body).toContain('id="expires-at-input"');
+    expect(res.body).toContain("UTC");
+    expect(res.body).toContain("expiresAt");
+    expect(res.body).toContain('id="stats-expired-badge"');
+    expect(res.body).toContain("data.expired");
+  });
 });

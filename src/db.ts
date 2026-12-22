@@ -4,6 +4,7 @@ export interface LinkRecord {
   slug: string;
   originalUrl: string;
   createdAt: string;
+  expiresAt: string | null;
 }
 
 export interface DailyClickRow {
@@ -11,7 +12,10 @@ export interface DailyClickRow {
   count: number;
 }
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
+
+const LINK_COLUMNS =
+  "slug, original_url AS originalUrl, created_at AS createdAt, expires_at AS expiresAt";
 
 function createLinksTable(name: string): string {
   return `
@@ -19,14 +23,16 @@ function createLinksTable(name: string): string {
       slug TEXT PRIMARY KEY COLLATE BINARY,
       original_url TEXT NOT NULL,
       created_at TEXT NOT NULL,
-      is_custom INTEGER NOT NULL DEFAULT 0 CHECK (is_custom IN (0, 1))
+      is_custom INTEGER NOT NULL DEFAULT 0 CHECK (is_custom IN (0, 1)),
+      expires_at TEXT
     );
   `;
 }
 
 /**
  * Thin SQLite wrapper using Node's built-in node:sqlite (DatabaseSync).
- * Enforces case-sensitive slugs (COLLATE BINARY) and one generated link per URL.
+ * Enforces case-sensitive slugs (COLLATE BINARY) and one never-expiring
+ * generated link per URL.
  */
 export class LinkDatabase {
   private readonly db: DatabaseSync;
@@ -55,23 +61,25 @@ export class LinkDatabase {
     }
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      if (this.needsUpgrade()) {
+      // Re-read inside the transaction: another process may have just upgraded.
+      if (this.schemaVersion() >= SCHEMA_VERSION) {
+        this.db.exec("COMMIT");
+        return;
+      }
+      if (this.needsLegacyUpgrade()) {
         this.upgradeLinksTable();
       }
       this.db.exec(`
         ${createLinksTable("links")}
-        CREATE UNIQUE INDEX IF NOT EXISTS links_generated_url
-          ON links(original_url) WHERE is_custom = 0;
-
         CREATE TABLE IF NOT EXISTS daily_clicks (
           slug TEXT NOT NULL COLLATE BINARY REFERENCES links(slug) ON DELETE CASCADE,
           day TEXT NOT NULL,
           count INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
           PRIMARY KEY (slug, day)
         );
-
-        PRAGMA user_version = ${SCHEMA_VERSION};
       `);
+      this.upgradeToVersion3();
+      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       this.db.exec("COMMIT");
     } catch (err) {
       this.db.exec("ROLLBACK");
@@ -83,15 +91,23 @@ export class LinkDatabase {
     return Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
   }
 
-  private needsUpgrade(): boolean {
+  /**
+   * True for 001 databases that still use UNIQUE(original_url) and have no
+   * is_custom column. Version 2 databases must skip this rebuild so chosen
+   * slugs keep is_custom = 1.
+   */
+  private needsLegacyUpgrade(): boolean {
     const links = this.db
       .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'links'")
       .get();
-    // Re-read inside the transaction: another process may have just upgraded.
-    return this.schemaVersion() < SCHEMA_VERSION && links !== undefined;
+    if (links === undefined) {
+      return false;
+    }
+    const columns = this.db.prepare("PRAGMA table_info(links)").all() as Array<{ name: string }>;
+    return !columns.some((column) => column.name === "is_custom");
   }
 
-  /** Rebuilds links, because SQLite cannot drop a column's UNIQUE constraint. */
+  /** Rebuilds a 001 links table, because SQLite cannot drop a column's UNIQUE constraint. */
   private upgradeLinksTable(): void {
     this.db.exec(`
       ${createLinksTable("links_new")}
@@ -105,28 +121,46 @@ export class LinkDatabase {
     }
   }
 
+  /** Adds nullable expiry and replaces the generated-URL unique index. */
+  private upgradeToVersion3(): void {
+    const columns = this.db.prepare("PRAGMA table_info(links)").all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === "expires_at")) {
+      this.db.exec("ALTER TABLE links ADD COLUMN expires_at TEXT");
+    }
+    // The old index allowed only one generated row per URL, including expiring ones.
+    this.db.exec("DROP INDEX IF EXISTS links_generated_url");
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS links_generated_permanent_url
+        ON links(original_url) WHERE is_custom = 0 AND expires_at IS NULL
+    `);
+  }
+
   findBySlug(slug: string): LinkRecord | null {
-    const stmt = this.db.prepare(
-      "SELECT slug, original_url AS originalUrl, created_at AS createdAt FROM links WHERE slug = ?",
-    );
+    const stmt = this.db.prepare(`SELECT ${LINK_COLUMNS} FROM links WHERE slug = ?`);
     const row = stmt.get(slug) as LinkRecord | undefined;
     return row ?? null;
   }
 
-  /** Finds the URL's generated link; chosen-slug links are never returned. */
+  /** Finds the URL's never-expiring generated link; chosen or expiring links are never returned. */
   findGeneratedByUrl(originalUrl: string): LinkRecord | null {
     const stmt = this.db.prepare(
-      "SELECT slug, original_url AS originalUrl, created_at AS createdAt FROM links WHERE original_url = ? AND is_custom = 0",
+      `SELECT ${LINK_COLUMNS} FROM links WHERE original_url = ? AND is_custom = 0 AND expires_at IS NULL`,
     );
     const row = stmt.get(originalUrl) as LinkRecord | undefined;
     return row ?? null;
   }
 
-  insertLink(slug: string, originalUrl: string, createdAt: string, isCustom = false): void {
+  insertLink(
+    slug: string,
+    originalUrl: string,
+    createdAt: string,
+    isCustom = false,
+    expiresAt: string | null = null,
+  ): void {
     const stmt = this.db.prepare(
-      "INSERT INTO links (slug, original_url, created_at, is_custom) VALUES (?, ?, ?, ?)",
+      "INSERT INTO links (slug, original_url, created_at, is_custom, expires_at) VALUES (?, ?, ?, ?, ?)",
     );
-    stmt.run(slug, originalUrl, createdAt, isCustom ? 1 : 0);
+    stmt.run(slug, originalUrl, createdAt, isCustom ? 1 : 0, expiresAt);
   }
 
   incrementDailyClick(slug: string, day: string): void {

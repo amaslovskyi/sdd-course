@@ -1,5 +1,6 @@
 import type { LinkDatabase, LinkRecord } from "./db.ts";
 import { AppError } from "./errors.ts";
+import { isExpired, parseExpiresAt } from "./expiry.ts";
 import { generateSlug } from "./slug.ts";
 import {
   assertValidSlug,
@@ -16,6 +17,7 @@ export interface ShortenResult {
   shortUrl: string;
   statsUrl: string;
   createdAt: string;
+  expiresAt: string | null;
 }
 
 export interface DailyClickStat {
@@ -29,6 +31,8 @@ export interface LinkStatsResult {
   shortUrl: string;
   statsUrl: string;
   createdAt: string;
+  expiresAt: string | null;
+  expired: boolean;
   totalClicks: number;
   last7Days: DailyClickStat[];
 }
@@ -58,17 +62,21 @@ export class LinkService {
     this.generate = generate;
   }
 
-  shortenUrl(rawUrl: unknown, rawSlug?: unknown): ShortenResult {
+  shortenUrl(rawUrl: unknown, rawSlug?: unknown, rawExpiresAt?: unknown): ShortenResult {
     const normalizedUrl = validateAndNormalizeUrl(rawUrl, this.baseUrl);
+    // URL errors are reported first; expiry is checked before a chosen slug.
+    const expiresAt = parseExpiresAt(rawExpiresAt, this.now());
     const chosenSlug = parseChosenSlug(rawSlug);
     if (chosenSlug !== null) {
-      return this.createChosenLink(chosenSlug, normalizedUrl);
+      return this.createChosenLink(chosenSlug, normalizedUrl, expiresAt);
     }
 
-    // Return existing short link immediately if this normalized URL already exists.
-    const existing = this.db.findGeneratedByUrl(normalizedUrl);
-    if (existing) {
-      return this.toShortenResult(existing, false);
+    // A requested expiry always mints a new generated link; never reuse and drop the date.
+    if (expiresAt === null) {
+      const existing = this.db.findGeneratedByUrl(normalizedUrl);
+      if (existing) {
+        return this.toShortenResult(existing, false);
+      }
     }
 
     const createdAt = this.now().toISOString();
@@ -79,13 +87,18 @@ export class LinkService {
         continue;
       }
       try {
-        this.db.insertLink(slug, normalizedUrl, createdAt);
-        return this.toShortenResult({ slug, originalUrl: normalizedUrl, createdAt }, true);
+        this.db.insertLink(slug, normalizedUrl, createdAt, false, expiresAt);
+        return this.toShortenResult(
+          { slug, originalUrl: normalizedUrl, createdAt, expiresAt },
+          true,
+        );
       } catch (err) {
-        // Concurrent duplicate submission: re-read and return the winner's link.
-        const raceWinner = this.db.findGeneratedByUrl(normalizedUrl);
-        if (raceWinner) {
-          return this.toShortenResult(raceWinner, false);
+        // Permanent generated creates race on the unique URL index; expiring ones do not.
+        if (expiresAt === null) {
+          const raceWinner = this.db.findGeneratedByUrl(normalizedUrl);
+          if (raceWinner) {
+            return this.toShortenResult(raceWinner, false);
+          }
         }
 
         // Only retry if the primary key (slug) collided; rethrow unexpected DB errors.
@@ -99,28 +112,37 @@ export class LinkService {
   }
 
   /** Creates a link under the visitor's slug, or returns it if it already points to this URL. */
-  private createChosenLink(slug: string, originalUrl: string): ShortenResult {
+  private createChosenLink(
+    slug: string,
+    originalUrl: string,
+    expiresAt: string | null,
+  ): ShortenResult {
     const existing = this.db.findBySlug(slug);
     if (existing) {
-      return this.reuseChosenSlug(existing, originalUrl);
+      return this.reuseChosenSlug(existing, originalUrl, expiresAt);
     }
 
     const createdAt = this.now().toISOString();
     try {
-      this.db.insertLink(slug, originalUrl, createdAt, true);
+      this.db.insertLink(slug, originalUrl, createdAt, true, expiresAt);
     } catch (err) {
       // Another writer may have taken the slug since the lookup above.
       const winner = this.db.findBySlug(slug);
       if (winner) {
-        return this.reuseChosenSlug(winner, originalUrl);
+        return this.reuseChosenSlug(winner, originalUrl, expiresAt);
       }
       throw err;
     }
-    return this.toShortenResult({ slug, originalUrl, createdAt }, true);
+    return this.toShortenResult({ slug, originalUrl, createdAt, expiresAt }, true);
   }
 
-  private reuseChosenSlug(record: LinkRecord, originalUrl: string): ShortenResult {
-    if (record.originalUrl !== originalUrl) {
+  private reuseChosenSlug(
+    record: LinkRecord,
+    originalUrl: string,
+    expiresAt: string | null,
+  ): ShortenResult {
+    // Same URL is not enough: a different expiry must not reuse or overwrite the stored date.
+    if (record.originalUrl !== originalUrl || record.expiresAt !== expiresAt) {
       throw new AppError(409, "SLUG_TAKEN", "This slug is already taken.");
     }
     return this.toShortenResult(record, false);
@@ -142,6 +164,10 @@ export class LinkService {
     const record = this.db.findBySlug(slug);
     if (!record) {
       throw new AppError(404, "NOT_FOUND", "Short link not found.");
+    }
+    // Check on open: expired stored slugs stay in the database and return 410.
+    if (isExpired(record.expiresAt, this.now())) {
+      throw new AppError(410, "GONE", "Short link has expired.");
     }
     return record.originalUrl;
   }
@@ -174,6 +200,8 @@ export class LinkService {
       shortUrl: `${this.baseUrl}/${record.slug}`,
       statsUrl: `${this.baseUrl}/stats/${record.slug}`,
       createdAt: record.createdAt,
+      expiresAt: record.expiresAt,
+      expired: isExpired(record.expiresAt, this.now()),
       totalClicks,
       last7Days: days.map((date) => ({
         date,
@@ -190,6 +218,7 @@ export class LinkService {
       shortUrl: `${this.baseUrl}/${record.slug}`,
       statsUrl: `${this.baseUrl}/stats/${record.slug}`,
       createdAt: record.createdAt,
+      expiresAt: record.expiresAt,
     };
   }
 }
