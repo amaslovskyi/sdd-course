@@ -4,6 +4,7 @@ export type ErrorCode =
   | "INVALID_URL"
   | "SELF_REFERENTIAL_URL"
   | "INVALID_SLUG"
+  | "SLUG_TAKEN"
   | "NOT_FOUND"
   | "PAYLOAD_TOO_LARGE"
   | "INTERNAL_ERROR";

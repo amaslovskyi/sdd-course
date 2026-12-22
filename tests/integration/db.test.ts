@@ -21,9 +21,20 @@ describe("LinkDatabase", () => {
     expect(db.findBySlug("ABC123")).toBeNull();
   });
 
-  it("enforces UNIQUE original_url for deduplication", () => {
+  it("allows several chosen links for one URL but only one generated link", () => {
+    const url = "https://example.com/many";
+    db.insertLink("first-one", url, "2026-12-21T00:00:00.000Z", true);
+    db.insertLink("second-one", url, "2026-12-21T00:00:01.000Z", true);
+    expect(db.findGeneratedByUrl(url)).toBeNull();
+
+    db.insertLink("aB3xY9", url, "2026-12-21T00:00:02.000Z");
+    expect(db.findGeneratedByUrl(url)?.slug).toBe("aB3xY9");
+    expect(() => db.insertLink("Zz99Yy", url, "2026-12-21T00:00:03.000Z")).toThrow(/UNIQUE/);
+  });
+
+  it("enforces one generated link per original_url for deduplication", () => {
     db.insertLink("aB3xY9", "https://example.com/docs", "2026-12-21T00:00:00.000Z");
-    expect(db.findByOriginalUrl("https://example.com/docs")?.slug).toBe("aB3xY9");
+    expect(db.findGeneratedByUrl("https://example.com/docs")?.slug).toBe("aB3xY9");
     expect(() =>
       db.insertLink("Zz99Yy", "https://example.com/docs", "2026-12-21T00:00:05.000Z"),
     ).toThrow();

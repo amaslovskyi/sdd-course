@@ -51,12 +51,19 @@ describe("Static Web UI routes", () => {
     expect(okRes.headers["content-type"]).toContain("text/html");
     expect(okRes.body).toContain("stats-view");
 
-    const invalidRes = await app.inject({ method: "GET", url: "/stats/bad" });
+    const invalidRes = await app.inject({ method: "GET", url: "/stats/ab" });
     expect(invalidRes.statusCode).toBe(400);
     expect(invalidRes.json().code).toBe("INVALID_SLUG");
 
     const missingRes = await app.inject({ method: "GET", url: "/stats/NoSuch" });
     expect(missingRes.statusCode).toBe(404);
     expect(missingRes.json().code).toBe("NOT_FOUND");
+  });
+
+  it("offers an optional slug field and recognizes dashed slugs on the stats page", async () => {
+    const res = await app.inject({ method: "GET", url: "/" });
+    expect(res.body).toContain('id="slug-input"');
+    expect(res.body).toContain("slug: slugInput.value");
+    expect(res.body).toContain("[a-zA-Z0-9][a-zA-Z0-9-]{1,28}[a-zA-Z0-9]");
   });
 });

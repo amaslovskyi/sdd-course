@@ -1,7 +1,13 @@
 import type { LinkDatabase, LinkRecord } from "./db.ts";
 import { AppError } from "./errors.ts";
 import { generateSlug } from "./slug.ts";
-import { assertValidSlug, isValidSlug, validateAndNormalizeUrl } from "./url-validator.ts";
+import {
+  assertValidSlug,
+  isReservedSlug,
+  isValidSlug,
+  parseChosenSlug,
+  validateAndNormalizeUrl,
+} from "./url-validator.ts";
 
 export interface ShortenResult {
   created: boolean;
@@ -30,7 +36,7 @@ export interface LinkStatsResult {
 const MAX_SLUG_RETRIES = 10;
 
 /**
- * Coordinates LinkLite URL shortening, deduplication, click recording, and stats.
+ * Coordinates LinkLite URL shortening (generated or chosen slugs), deduplication, click recording, and stats.
  * Always derives shortUrl and statsUrl from configured baseUrl (never Host headers).
  */
 export class LinkService {
@@ -38,17 +44,29 @@ export class LinkService {
   private readonly baseUrl: string;
   private readonly now: () => Date;
 
-  constructor(db: LinkDatabase, baseUrl: string, now: () => Date = () => new Date()) {
+  private readonly generate: () => string;
+
+  constructor(
+    db: LinkDatabase,
+    baseUrl: string,
+    now: () => Date = () => new Date(),
+    generate: () => string = generateSlug,
+  ) {
     this.db = db;
     this.baseUrl = baseUrl;
     this.now = now;
+    this.generate = generate;
   }
 
-  shortenUrl(rawUrl: unknown): ShortenResult {
+  shortenUrl(rawUrl: unknown, rawSlug?: unknown): ShortenResult {
     const normalizedUrl = validateAndNormalizeUrl(rawUrl, this.baseUrl);
+    const chosenSlug = parseChosenSlug(rawSlug);
+    if (chosenSlug !== null) {
+      return this.createChosenLink(chosenSlug, normalizedUrl);
+    }
 
     // Return existing short link immediately if this normalized URL already exists.
-    const existing = this.db.findByOriginalUrl(normalizedUrl);
+    const existing = this.db.findGeneratedByUrl(normalizedUrl);
     if (existing) {
       return this.toShortenResult(existing, false);
     }
@@ -56,13 +74,16 @@ export class LinkService {
     const createdAt = this.now().toISOString();
 
     for (let attempt = 0; attempt < MAX_SLUG_RETRIES; attempt += 1) {
-      const slug = generateSlug();
+      const slug = this.generate();
+      if (isReservedSlug(slug)) {
+        continue;
+      }
       try {
         this.db.insertLink(slug, normalizedUrl, createdAt);
         return this.toShortenResult({ slug, originalUrl: normalizedUrl, createdAt }, true);
       } catch (err) {
         // Concurrent duplicate submission: re-read and return the winner's link.
-        const raceWinner = this.db.findByOriginalUrl(normalizedUrl);
+        const raceWinner = this.db.findGeneratedByUrl(normalizedUrl);
         if (raceWinner) {
           return this.toShortenResult(raceWinner, false);
         }
@@ -75,6 +96,34 @@ export class LinkService {
     }
 
     throw new AppError(500, "INTERNAL_ERROR", "Unable to allocate a unique slug.");
+  }
+
+  /** Creates a link under the visitor's slug, or returns it if it already points to this URL. */
+  private createChosenLink(slug: string, originalUrl: string): ShortenResult {
+    const existing = this.db.findBySlug(slug);
+    if (existing) {
+      return this.reuseChosenSlug(existing, originalUrl);
+    }
+
+    const createdAt = this.now().toISOString();
+    try {
+      this.db.insertLink(slug, originalUrl, createdAt, true);
+    } catch (err) {
+      // Another writer may have taken the slug since the lookup above.
+      const winner = this.db.findBySlug(slug);
+      if (winner) {
+        return this.reuseChosenSlug(winner, originalUrl);
+      }
+      throw err;
+    }
+    return this.toShortenResult({ slug, originalUrl, createdAt }, true);
+  }
+
+  private reuseChosenSlug(record: LinkRecord, originalUrl: string): ShortenResult {
+    if (record.originalUrl !== originalUrl) {
+      throw new AppError(409, "SLUG_TAKEN", "This slug is already taken.");
+    }
+    return this.toShortenResult(record, false);
   }
 
   /** Resolves a slug for GET /:slug and increments today's UTC click count. */

@@ -11,36 +11,98 @@ export interface DailyClickRow {
   count: number;
 }
 
+const SCHEMA_VERSION = 2;
+
+function createLinksTable(name: string): string {
+  return `
+    CREATE TABLE IF NOT EXISTS ${name} (
+      slug TEXT PRIMARY KEY COLLATE BINARY,
+      original_url TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      is_custom INTEGER NOT NULL DEFAULT 0 CHECK (is_custom IN (0, 1))
+    );
+  `;
+}
+
 /**
  * Thin SQLite wrapper using Node's built-in node:sqlite (DatabaseSync).
- * Enforces case-sensitive slugs (COLLATE BINARY) and UNIQUE original URLs.
+ * Enforces case-sensitive slugs (COLLATE BINARY) and one generated link per URL.
  */
 export class LinkDatabase {
   private readonly db: DatabaseSync;
 
   constructor(dbPath: string) {
     this.db = new DatabaseSync(dbPath);
-    // Enable WAL mode for concurrent reads/writes and enforce foreign keys.
-    this.db.exec("PRAGMA journal_mode = WAL;");
-    this.db.exec("PRAGMA foreign_keys = ON;");
-    this.initSchema();
+    try {
+      // Enable WAL mode for concurrent reads/writes.
+      this.db.exec("PRAGMA journal_mode = WAL;");
+      // Foreign keys stay off during the upgrade: dropping the old links table
+      // with them on would cascade and delete every click count.
+      this.db.exec("PRAGMA foreign_keys = OFF;");
+      this.initSchema();
+      this.db.exec("PRAGMA foreign_keys = ON;");
+    } catch (err) {
+      this.db.close();
+      throw err;
+    }
   }
 
+  /** Creates the schema, or upgrades an older one, in a single transaction. */
   private initSchema(): void {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS links (
-        slug TEXT PRIMARY KEY COLLATE BINARY,
-        original_url TEXT NOT NULL UNIQUE,
-        created_at TEXT NOT NULL
-      );
+    // An up-to-date database needs no write lock at startup.
+    if (this.schemaVersion() >= SCHEMA_VERSION) {
+      return;
+    }
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (this.needsUpgrade()) {
+        this.upgradeLinksTable();
+      }
+      this.db.exec(`
+        ${createLinksTable("links")}
+        CREATE UNIQUE INDEX IF NOT EXISTS links_generated_url
+          ON links(original_url) WHERE is_custom = 0;
 
-      CREATE TABLE IF NOT EXISTS daily_clicks (
-        slug TEXT NOT NULL COLLATE BINARY REFERENCES links(slug) ON DELETE CASCADE,
-        day TEXT NOT NULL,
-        count INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
-        PRIMARY KEY (slug, day)
-      );
+        CREATE TABLE IF NOT EXISTS daily_clicks (
+          slug TEXT NOT NULL COLLATE BINARY REFERENCES links(slug) ON DELETE CASCADE,
+          day TEXT NOT NULL,
+          count INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
+          PRIMARY KEY (slug, day)
+        );
+
+        PRAGMA user_version = ${SCHEMA_VERSION};
+      `);
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  private schemaVersion(): number {
+    return Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
+  }
+
+  private needsUpgrade(): boolean {
+    const links = this.db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'links'")
+      .get();
+    // Re-read inside the transaction: another process may have just upgraded.
+    return this.schemaVersion() < SCHEMA_VERSION && links !== undefined;
+  }
+
+  /** Rebuilds links, because SQLite cannot drop a column's UNIQUE constraint. */
+  private upgradeLinksTable(): void {
+    this.db.exec(`
+      ${createLinksTable("links_new")}
+      INSERT INTO links_new (slug, original_url, created_at)
+        SELECT slug, original_url, created_at FROM links;
+      DROP TABLE links;
+      ALTER TABLE links_new RENAME TO links;
     `);
+    if (this.db.prepare("PRAGMA foreign_key_check").all().length > 0) {
+      throw new Error("Database upgrade failed: click records point to missing links.");
+    }
   }
 
   findBySlug(slug: string): LinkRecord | null {
@@ -51,19 +113,20 @@ export class LinkDatabase {
     return row ?? null;
   }
 
-  findByOriginalUrl(originalUrl: string): LinkRecord | null {
+  /** Finds the URL's generated link; chosen-slug links are never returned. */
+  findGeneratedByUrl(originalUrl: string): LinkRecord | null {
     const stmt = this.db.prepare(
-      "SELECT slug, original_url AS originalUrl, created_at AS createdAt FROM links WHERE original_url = ?",
+      "SELECT slug, original_url AS originalUrl, created_at AS createdAt FROM links WHERE original_url = ? AND is_custom = 0",
     );
     const row = stmt.get(originalUrl) as LinkRecord | undefined;
     return row ?? null;
   }
 
-  insertLink(slug: string, originalUrl: string, createdAt: string): void {
+  insertLink(slug: string, originalUrl: string, createdAt: string, isCustom = false): void {
     const stmt = this.db.prepare(
-      "INSERT INTO links (slug, original_url, created_at) VALUES (?, ?, ?)",
+      "INSERT INTO links (slug, original_url, created_at, is_custom) VALUES (?, ?, ?, ?)",
     );
-    stmt.run(slug, originalUrl, createdAt);
+    stmt.run(slug, originalUrl, createdAt, isCustom ? 1 : 0);
   }
 
   incrementDailyClick(slug: string, day: string): void {

@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { AppError } from "../../src/errors.ts";
-import { assertValidSlug, isValidSlug, validateAndNormalizeUrl } from "../../src/url-validator.ts";
+import {
+  assertValidSlug,
+  isValidSlug,
+  parseChosenSlug,
+  validateAndNormalizeUrl,
+} from "../../src/url-validator.ts";
 
+const FORMAT_MESSAGE =
+  "Slug must be 3 to 30 letters, digits or dashes, and must not start or end with a dash.";
 const BASE_URL = "http://localhost:3000";
 
 describe("validateAndNormalizeUrl", () => {
@@ -69,8 +76,18 @@ describe("slug validation", () => {
     expect(() => assertValidSlug("aB3xY9")).not.toThrow();
   });
 
+  it("accepts 3 to 30 letters, digits and inner dashes", () => {
+    for (const good of ["abc", "ab-123", "a--b", "a".repeat(30)]) {
+      expect(isValidSlug(good)).toBe(true);
+    }
+  });
+
+  it("states the current format when a slug is malformed", () => {
+    expect(() => assertValidSlug("ab")).toThrow(FORMAT_MESSAGE);
+  });
+
   it("rejects malformed slugs with INVALID_SLUG", () => {
-    for (const bad of ["", "abc", "abc1234", "ab_123", "ab-123"]) {
+    for (const bad of ["", "ab", "a".repeat(31), "ab_123", "-abc", "abc-"]) {
       expect(isValidSlug(bad)).toBe(false);
       try {
         assertValidSlug(bad);
@@ -79,6 +96,50 @@ describe("slug validation", () => {
         expect(err).toBeInstanceOf(AppError);
         expect((err as AppError).code).toBe("INVALID_SLUG");
         expect((err as AppError).statusCode).toBe(400);
+      }
+    }
+  });
+});
+
+describe("parseChosenSlug", () => {
+  function refusal(raw: unknown): AppError {
+    try {
+      parseChosenSlug(raw);
+    } catch (err) {
+      return err as AppError;
+    }
+    throw new Error(`Expected a refusal for ${String(raw)}`);
+  }
+
+  it("treats missing, null, empty and blank as no slug", () => {
+    for (const raw of [undefined, null, "", "   "]) {
+      expect(parseChosenSlug(raw)).toBeNull();
+    }
+  });
+
+  it("trims and returns an acceptable slug", () => {
+    expect(parseChosenSlug("  Spring-Sale ")).toBe("Spring-Sale");
+    expect(parseChosenSlug("api-docs")).toBe("api-docs");
+    expect(parseChosenSlug("my-stats")).toBe("my-stats");
+  });
+
+  it("rejects non-text and badly formed values", () => {
+    for (const raw of [42, ["abc"], { slug: "abc" }, true, "ab", "a b c", "-bad", "bad-"]) {
+      expect(refusal(raw)).toMatchObject({
+        statusCode: 400,
+        code: "INVALID_SLUG",
+        message: FORMAT_MESSAGE,
+      });
+    }
+  });
+
+  it("rejects every reserved word in any letter case", () => {
+    for (const word of ["api", "stats", "admin", "health", "login", "static", "assets"]) {
+      for (const raw of [word, word.toUpperCase()]) {
+        expect(refusal(raw)).toMatchObject({
+          code: "INVALID_SLUG",
+          message: "This slug is not available.",
+        });
       }
     }
   });

@@ -16,7 +16,7 @@ export function registerApiRoutes(app: FastifyInstance, service: LinkService): v
     }
 
     const payload = body as Record<string, unknown>;
-    const result = service.shortenUrl(payload.url);
+    const result = service.shortenUrl(payload.url, payload.slug);
 
     return reply.status(result.created ? 201 : 200).send({
       slug: result.slug,

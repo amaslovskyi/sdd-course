@@ -88,4 +88,15 @@ describe("GET /api/links/:slug/stats", () => {
     expect(unknown.statusCode).toBe(404);
     expect(unknown.json().code).toBe("NOT_FOUND");
   });
+
+  it("serves JSON and HTML stats for a chosen slug", async () => {
+    db.insertLink("spring-sale", "https://example.com/s", "2026-12-21T00:00:00.000Z", true);
+
+    const json = await app.inject({ method: "GET", url: "/api/links/spring-sale/stats" });
+    const page = await app.inject({ method: "GET", url: "/stats/spring-sale" });
+
+    expect(json.statusCode).toBe(200);
+    expect(json.json()).toMatchObject({ slug: "spring-sale", totalClicks: 0 });
+    expect(page.statusCode).toBe(200);
+  });
 });

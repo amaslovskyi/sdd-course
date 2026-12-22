@@ -70,4 +70,19 @@ describe("GET /:slug and HEAD /:slug", () => {
       expect(headRes.statusCode).toBe(404);
     }
   });
+
+  it("redirects a chosen slug, counting GET only and only for that link", async () => {
+    const url = "https://example.com/spring";
+    db.insertLink("spring-sale", url, "2026-12-21T00:00:00.000Z", true);
+    db.insertLink("aB3xY9", url, "2026-12-21T00:00:00.000Z");
+
+    const head = await app.inject({ method: "HEAD", url: "/spring-sale" });
+    const get = await app.inject({ method: "GET", url: "/spring-sale" });
+
+    expect(head.statusCode).toBe(302);
+    expect(get.statusCode).toBe(302);
+    expect(get.headers.location).toBe(url);
+    expect(db.getTotalClicks("spring-sale")).toBe(1);
+    expect(db.getTotalClicks("aB3xY9")).toBe(0);
+  });
 });
