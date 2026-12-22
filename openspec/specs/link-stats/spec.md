@@ -47,6 +47,17 @@ The HTML stats page MUST show an expired badge when the link is expired. The pag
 - **WHEN** a visitor opens `/stats/AbC123` for an unexpired stored link
 - **THEN** the stats view does not show an expired badge
 
+### Requirement: Stats page shows expiry in the visitor's local time
+The HTML stats page MUST show the link's expiry. When `expiresAt` is a UTC instant, the page MUST display that instant in the visitor's local time. When `expiresAt` is `null`, the page MUST say the link never expires. JSON stats MUST still return `expiresAt` as the stored UTC instant, or `null`.
+
+#### Scenario: Expiring stats page shows local time
+- **WHEN** a visitor opens `/stats/AbC123` for a stored link with `expiresAt` `2026-12-31T18:00:00.000Z`
+- **THEN** the stats view shows that expiry converted to the visitor's local time
+
+#### Scenario: Permanent stats page says the link never expires
+- **WHEN** a visitor opens `/stats/AbC123` for a stored link with no expiry
+- **THEN** the stats view says the link never expires
+
 ### Requirement: Unknown or malformed stats slug keeps current errors
 GET `/stats/:slug` and GET `/api/links/:slug/stats` for a malformed slug MUST return 400 with JSON `{ "code": "INVALID_SLUG", "message": "..." }`. An unknown or case-mismatched slug MUST return 404 with JSON `{ "code": "NOT_FOUND", "message": "..." }`.
 

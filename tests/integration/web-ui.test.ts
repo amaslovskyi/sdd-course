@@ -77,4 +77,59 @@ describe("Static Web UI routes", () => {
     expect(res.body).toContain('id="stats-expired-badge"');
     expect(res.body).toContain("data.expired");
   });
+
+  it("shows stats expiry markup and converts the UTC instant to local time", async () => {
+    db.insertLink("aB3xY9", "https://example.com/stats-ui", "2026-12-21T00:00:00.000Z");
+    const res = await app.inject({ method: "GET", url: "/stats/aB3xY9" });
+
+    // Break: a stats page that never shows expiry, or that prints the UTC string as-is.
+    expect(res.body).toContain('id="stats-expires"');
+    expect(res.body).toContain("data.expiresAt");
+    expect(res.body).toContain("toLocaleString");
+  });
+
+  it("says a permanent link never expires on the stats page", async () => {
+    db.insertLink("aB3xY9", "https://example.com/permanent", "2026-12-21T00:00:00.000Z");
+    const res = await app.inject({ method: "GET", url: "/stats/aB3xY9" });
+
+    // Break: hiding expiry for a permanent link, or treating null as a date.
+    expect(res.body).toContain("Never expires");
+    expect(res.body).toContain("data.expiresAt");
+  });
+
+  it("falls back to the raw expiry when the UTC instant cannot be parsed", async () => {
+    const res = await app.inject({ method: "GET", url: "/" });
+    const formatStart = res.body.indexOf("function formatLocalExpiry");
+    const formatFn = res.body.slice(formatStart);
+
+    // Break: rendering Invalid Date, or throwing, when expiresAt is not a valid instant.
+    // Scope the check to formatLocalExpiry so the create-form NaN guard cannot satisfy this test.
+    expect(formatStart).toBeGreaterThan(-1);
+    expect(formatFn).toContain("Number.isNaN");
+    expect(formatFn).toContain("String(expiresAt)");
+    // The fallback must run before local formatting so a bad value is not passed to toLocaleString.
+    expect(formatFn.indexOf("String(expiresAt)")).toBeLessThan(formatFn.indexOf("toLocaleString"));
+  });
+
+  it("renders a Copy button only next to the new short link with clipboard feedback", async () => {
+    const res = await app.inject({ method: "GET", url: "/" });
+
+    expect(res.body).toContain('id="copy-short-link-btn"');
+    expect(res.body).toContain('id="copy-short-link-feedback"');
+
+    // Ensure the copy controls are inside #shorten-result and not inside #stats-view.
+    const shortenResultStart = res.body.indexOf('id="shorten-result"');
+    const statsViewStart = res.body.indexOf('id="stats-view"');
+    const scriptStart = res.body.indexOf("<script>");
+    const shortenSection = res.body.slice(shortenResultStart, statsViewStart);
+    const statsSection = res.body.slice(statsViewStart, scriptStart);
+
+    expect(shortenSection).toContain('id="copy-short-link-btn"');
+    expect(shortenSection).toContain('id="copy-short-link-feedback"');
+    expect(statsSection).not.toContain("copy-short-link");
+
+    expect(res.body).toContain("navigator.clipboard.writeText");
+    expect(res.body).toContain('"Copied"');
+    expect(res.body).toContain('"Copy failed"');
+  });
 });

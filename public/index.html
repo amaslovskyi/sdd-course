@@ -19,6 +19,9 @@
     th, td { text-align: left; padding: 0.5rem; border-bottom: 1px solid #e5e7eb; }
     .hidden { display: none; }
     .muted { color: #6b7280; font-size: 0.9rem; word-break: break-all; }
+    .copy-btn { margin-left: 0.4rem; padding: 0.25rem 0.6rem; font-size: 0.85rem; }
+    .copy-feedback { margin-left: 0.4rem; font-size: 0.85rem; color: #065f46; }
+    .copy-feedback-error { color: #991b1b; }
   </style>
 </head>
 <body>
@@ -35,7 +38,7 @@
     </form>
     <div id="shorten-error" class="error hidden" role="alert"></div>
     <div id="shorten-result" class="card hidden">
-      <div><strong>Short Link:</strong> <a id="short-link" href="#"></a></div>
+      <div><strong>Short Link:</strong> <a id="short-link" href="#"></a> <button id="copy-short-link-btn" type="button" class="copy-btn">Copy</button> <span id="copy-short-link-feedback" class="copy-feedback hidden" role="status" aria-live="polite"></span></div>
       <div><strong>Stats Page:</strong> <a id="stats-link" href="#"></a></div>
     </div>
   </section>
@@ -45,6 +48,7 @@
     <div id="stats-card" class="card hidden">
       <div><strong>Short Link:</strong> <a id="stats-short-link" href="#"></a> <span id="stats-expired-badge" class="badge hidden">Expired</span></div>
       <div class="muted"><strong>Original URL:</strong> <span id="stats-original-url"></span></div>
+      <div><strong>Expires:</strong> <span id="stats-expires"></span></div>
       <p><strong>Total Clicks:</strong> <span id="stats-total">0</span></p>
       <table>
         <thead><tr><th>UTC Date</th><th>Clicks</th></tr></thead>
@@ -77,9 +81,32 @@
       const resultBox = document.getElementById("shorten-result");
       const shortLink = document.getElementById("short-link");
       const statsLink = document.getElementById("stats-link");
+      const copyBtn = document.getElementById("copy-short-link-btn");
+      const copyFeedback = document.getElementById("copy-short-link-feedback");
+      let copyTimer = null;
+
+      // Reset any active timer so stale copy feedback never lingers across clicks or new links.
+      function setCopyFeedback(message, isError) {
+        if (copyTimer) { clearTimeout(copyTimer); copyTimer = null; }
+        copyFeedback.textContent = message || "";
+        copyFeedback.className = message
+          ? (isError ? "copy-feedback copy-feedback-error" : "copy-feedback")
+          : "copy-feedback hidden";
+        if (message) { copyTimer = setTimeout(function () { setCopyFeedback("", false); }, 2000); }
+      }
+
+      copyBtn.addEventListener("click", async function () {
+        const url = (shortLink.textContent || "").trim();
+        if (!url || url === "#") { return; }
+        // Guard against missing clipboard API (non-secure contexts) or denied permissions.
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") { return setCopyFeedback("Copy failed", true); }
+        try { await navigator.clipboard.writeText(url); setCopyFeedback("Copied", false); }
+        catch (_err) { setCopyFeedback("Copy failed", true); }
+      });
 
       form.addEventListener("submit", async function (event) {
         event.preventDefault();
+        setCopyFeedback("", false);
         errBox.classList.add("hidden");
         resultBox.classList.add("hidden");
         submitBtn.disabled = true;
@@ -149,6 +176,8 @@
             expiredBadge.classList.add("hidden");
           }
           document.getElementById("stats-original-url").textContent = data.originalUrl;
+          // JSON expiresAt is a UTC instant (or null). The page shows it in the visitor's local time.
+          document.getElementById("stats-expires").textContent = formatLocalExpiry(data.expiresAt);
           document.getElementById("stats-total").textContent = String(data.totalClicks);
           const tbody = document.getElementById("stats-days");
           tbody.innerHTML = "";
@@ -167,6 +196,27 @@
           statsErr.textContent = "Network error: unable to load statistics. Please check your connection and try again.";
           statsErr.classList.remove("hidden");
         }
+      }
+
+      // Convert the stored UTC expiry into the visitor's locale, date, time, and timezone.
+      function formatLocalExpiry(expiresAt) {
+        if (expiresAt === null) {
+          return "Never expires";
+        }
+        const parsed = new Date(expiresAt);
+        // Keep the raw UTC value if parsing fails, instead of showing an unparsable date.
+        if (Number.isNaN(parsed.getTime())) {
+          return String(expiresAt);
+        }
+        return parsed.toLocaleString(undefined, {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+          second: "2-digit",
+          timeZoneName: "short",
+        });
       }
     })();
   </script>
