@@ -1,7 +1,7 @@
 # Project constitution
 
 > Loaded by the agent in every session. Keep it under one page. Every rule must be checkable.
-> Spec Kit: `.specify/memory/constitution.md` · everything else: point `AGENTS.md` (and Cursor / Copilot / Antigravity rules) to this file.
+> Spec Kit: `.specify/memory/constitution.md` · everything else: point `AGENTS.md` (and Grok Build / Claude Code / Antigravity rules) to this file.
 
 ## Principles
 - Simple over clever. Smallest change that satisfies the spec.

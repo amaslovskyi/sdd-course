@@ -2,7 +2,7 @@
 
 |  | Clear | Unclear / needs decisions |
 |---|---|---|
-| **Small** (1–3 files) | Just prompt | Plan mode (Antigravity planning / Cursor plan) |
+| **Small** (1–3 files) | Just prompt | Plan mode (Antigravity planning / Grok Build plan) |
 | **Large** (4+ files) or changes existing behavior | OpenSpec change (propose → apply → archive) | Full Spec Kit (specify → clarify → plan → tasks → analyze → implement → converge) |
 
 Rules that never change:
