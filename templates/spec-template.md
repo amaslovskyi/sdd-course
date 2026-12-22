@@ -1,4 +1,4 @@
-# Spec: <feature name>
+# Spec: \<feature name\>
 
 > One spec = one feature. 1–3 pages. **No technology here** (no frameworks, databases, file names). That goes in the plan.
 
