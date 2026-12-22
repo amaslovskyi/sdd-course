@@ -5,7 +5,7 @@ TypeScript · Node · SQLite · one HTML page.
 
 The code arrives as the lessons are recorded. Each lesson has a branch pair:
 `lesson-XX-start` (what you start from) and `lesson-XX-end` (the result).
-Lessons 5 and 6 are ready. In these branches the app is in the root folder of the repo.
+Lessons 5 to 8 are ready. In these branches the app is in the root folder of the repo.
 
 Get the code of a lesson:
 
