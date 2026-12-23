@@ -1,8 +1,8 @@
 # Spec-Driven Development: free course kit
 
-Companion repo for the free **Spec-Driven Development** course on the WerDNA YouTube channel: 10 short lessons on building software with AI coding agents the reliable way: spec → plan → tasks → code, with you reviewing every step.
+Companion repo for the free **Spec-Driven Development** course on the [Maslovskyi AI](https://www.youtube.com/@MaslovskyiAI) YouTube channel: 10 short lessons on building software with AI coding agents the reliable way: spec → plan → tasks → code, with you reviewing every step.
 
-▶️ Playlist: (link added after the first upload)
+▶️ Playlist: [Spec-Driven Development Free Course](https://www.youtube.com/playlist?list=PLZn2uQcyfPdE)
 
 ## What's here
 | Folder | What it is |
