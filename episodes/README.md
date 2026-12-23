@@ -3,7 +3,7 @@
 | # | Lesson | Video | Branches |
 |---|---|---|---|
 | 1 | Why vibe coding breaks | [Watch](https://youtu.be/g31sTWvldHs) | — |
-| 2 | SDD in one picture | Coming soon | — |
+| 2 | SDD in one picture | [Watch](https://youtu.be/XS89m4qipf8) | — |
 | 3 | How to write a good spec (EARS) | Coming soon | — |
 | 4 | The constitution | Coming soon | — |
 | 5 | GitHub Spec Kit end to end | Coming soon | lesson-05-start / lesson-05-end |
