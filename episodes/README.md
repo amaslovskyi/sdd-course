@@ -4,7 +4,7 @@
 |---|---|---|---|
 | 1 | Why vibe coding breaks | [Watch](https://youtu.be/g31sTWvldHs) | — |
 | 2 | SDD in one picture | [Watch](https://youtu.be/XS89m4qipf8) | — |
-| 3 | How to write a good spec (EARS) | Coming soon | — |
+| 3 | How to write a good spec (EARS) | [Watch](https://youtu.be/4Kh7AEmKkfM) | — |
 | 4 | The constitution | Coming soon | — |
 | 5 | GitHub Spec Kit end to end | Coming soon | lesson-05-start / lesson-05-end |
 | 6 | Same specs, different editor | Coming soon | lesson-06-start / lesson-06-end |
